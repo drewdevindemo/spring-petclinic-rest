@@ -15,30 +15,62 @@
  */
 package org.springframework.samples.petclinic.repository.jdbc;
 
-import org.springframework.data.jdbc.core.OneToManyResultSetExtractor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.samples.petclinic.model.Visit;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * {@link ResultSetExtractor} implementation by using the
- * {@link OneToManyResultSetExtractor} of Spring Data Core JDBC Extensions.
+ * {@link ResultSetExtractor} implementation that reconstructs the one-to-many
+ * relationship between a {@link JdbcPet} and its {@link Visit}s from a joined,
+ * primary-key ordered result set.
+ * <p>
+ * This is a self-contained replacement for the {@code OneToManyResultSetExtractor}
+ * previously provided by the (now removed) Spring Data JDBC Extensions project.
  */
-public class JdbcPetVisitExtractor extends
-    OneToManyResultSetExtractor<JdbcPet, Visit, Integer> {
+public class JdbcPetVisitExtractor implements ResultSetExtractor<List<JdbcPet>> {
 
-    public JdbcPetVisitExtractor() {
-        super(new JdbcPetRowMapper(), new JdbcVisitRowMapper());
-    }
+    private final RowMapper<JdbcPet> rootMapper = new JdbcPetRowMapper();
+
+    private final RowMapper<Visit> childMapper = new JdbcVisitRowMapper();
 
     @Override
+    public List<JdbcPet> extractData(ResultSet rs) throws SQLException, DataAccessException {
+        List<JdbcPet> results = new ArrayList<>();
+        int row = 0;
+        boolean more = rs.next();
+        if (more) {
+            row++;
+        }
+        while (more) {
+            Integer primaryKey = mapPrimaryKey(rs);
+            JdbcPet root = rootMapper.mapRow(rs, row);
+            Integer currentKey = primaryKey;
+            while (more && currentKey != null && currentKey.equals(primaryKey)) {
+                if (mapForeignKey(rs) != null) {
+                    Visit child = childMapper.mapRow(rs, row);
+                    addChild(root, child);
+                }
+                more = rs.next();
+                if (more) {
+                    row++;
+                    currentKey = mapPrimaryKey(rs);
+                }
+            }
+            results.add(root);
+        }
+        return results;
+    }
+
     protected Integer mapPrimaryKey(ResultSet rs) throws SQLException {
         return rs.getInt("pets_id");
     }
 
-    @Override
     protected Integer mapForeignKey(ResultSet rs) throws SQLException {
         if (rs.getObject("visits_pet_id") == null) {
             return null;
@@ -47,7 +79,6 @@ public class JdbcPetVisitExtractor extends
         }
     }
 
-    @Override
     protected void addChild(JdbcPet root, Visit child) {
         root.addVisit(child);
     }
